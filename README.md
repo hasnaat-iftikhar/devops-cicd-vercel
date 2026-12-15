@@ -3,13 +3,14 @@
 A beginner-friendly DevOps project. Every time code lands on `main` (by a merge or a direct push), **GitHub Actions** checks it and deploys it to **Vercel**. Your change goes live about a minute later.
 
 ```
-feature branch ──PR──▶ main ──▶ GitHub Actions ──▶ ✅ check ──▶ 🚀 deploy to Vercel
+feature branch ──PR──▶ main ──▶ GitHub Actions ──▶ ✅ check ──▶ 🚀 deploy to Vercel ──▶ 📈 load test
 ```
 
 ## What you'll learn
 
 - **CI (Continuous Integration):** automatically checking code on every PR and push.
 - **CD (Continuous Deployment):** automatically deploying code that passed the checks.
+- **Load testing** with k6: checking the live site is fast and error-free after each deploy.
 - How a GitHub Actions YAML file works: triggers, jobs, `needs`, `if`, and secrets.
 - The real team workflow: **branch → pull request → merge → live**.
 
@@ -20,6 +21,8 @@ devops-cicd-vercel/
 ├── .github/
 │   └── workflows/
 │       └── ci-cd.yml   # The pipeline. GitHub reads and runs this file.
+├── tests/
+│   └── load-test.js    # k6 load test, run after every deploy.
 ├── index.html          # The page we deploy. Edit this to see changes go live.
 ├── check.js            # Our "test". Fails the pipeline if index.html is broken.
 ├── vercel.json         # Turns off Vercel's own auto-deploy so only our pipeline deploys.
@@ -112,6 +115,35 @@ git push -u origin update-version
 
 Pushing straight to `main` (`git push origin main`) triggers the same deploy.
 
+## Load testing (k6)
+
+After every deploy, a third job called `load-test` sends light traffic to the live site and fails if it is too slow or returns errors.
+
+```
+check (CI) ──▶ deploy (CD) ──▶ load-test
+```
+
+**What `tests/load-test.js` does**
+
+- Ramps up to 20 virtual users over 10s, holds for 30s, ramps down over 10s (about 50s total).
+- Every virtual user requests the site, checks for HTTP 200 and the heading text, then waits 1s.
+- **Thresholds** decide pass or fail:
+
+| Threshold | Meaning |
+|---|---|
+| `http_req_duration: p(95)<500` | 95% of requests must finish in under 500 ms |
+| `http_req_failed: rate<0.01` | fewer than 1% of requests may fail |
+
+If a threshold is broken, k6 exits with a non-zero code and the job goes red, the same way `check.js` does.
+
+**Why it matters:** `check.js` only proves the code is valid. Load testing proves the *deployed* site behaves under traffic. Our site is a single static page, so it passes easily; the same job keeps working once you add an API or backend.
+
+**Things to know**
+
+- The test targets the stable production URL (`https://devops-cicd-vercel.vercel.app`) set in `ci-cd.yml` under `BASE_URL`. Change it if your Vercel URL is different.
+- The test runs *after* production is updated, so a failure warns you but can't stop that release. Fixing this is a future improvement: deploy a preview, load test it, and only then promote it to production.
+- Keep the load light. Vercel's free plan has usage limits, and this is a health check, not a stress test.
+
 ## Try breaking it (to see CI protect you)
 
 On a new branch, delete the `<title>` line from `index.html` and open a PR. The **check** job fails with a red ❌. Because deploy `needs: check`, a broken page never reaches Vercel.
@@ -141,6 +173,7 @@ jobs:
 
 ## Next steps (once this works)
 
+- Load test a **preview** first and only promote to production if it passes.
 - Add **preview deployments** for every PR (`vercel deploy --prebuilt` without `--prod`).
 - Protect `main` with **branch protection** so PRs can't merge until the check passes.
 - Swap `check.js` for a real tool like an HTML validator or a test framework.
